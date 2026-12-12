@@ -1701,7 +1701,7 @@ class LEROMultiplayer:
         if isinstance(extra_state, dict):
             self.local_state.update(extra_state)
         now = time.monotonic()
-        if self.running and self.status in ('HOSTING', 'CONNECTED') and (now - self.last_send >= NETWORK_SEND_INTERVAL):
+        if self.running and (now - self.last_send >= NETWORK_SEND_INTERVAL):
             self.last_send = now
             self._send({'type': 'state', 'position': dict(self.local_state)})
 
@@ -3149,7 +3149,15 @@ def _read_pos(packet):
     pos = packet.get('position') or packet.get('state') or {}
     if not isinstance(pos, dict):
         pos = {}
-    return {'x': float(pos.get('x', 0)), 'y': float(pos.get('y', 0)), 'z': float(pos.get('z', 0)), 'yaw': float(pos.get('yaw', 0)), 'name': 'Player'}
+    return {
+        'x': float(pos.get('x', 0)),
+        'y': float(pos.get('y', 0)),
+        'z': float(pos.get('z', 0)),
+        'yaw': float(pos.get('yaw', 0)),
+        'name': 'Player',
+        'vehicle': pos.get('vehicle') if isinstance(pos.get('vehicle'), dict) else None,
+        'engine_objects': pos.get('engine_objects', []) if isinstance(pos.get('engine_objects', []), list) else []
+    }
 
 
 class LEROMultiplayer:
@@ -3272,11 +3280,13 @@ class LEROMultiplayer:
                     self.running = False
                     self.remote_players.clear()
 
-    def update_local(self, x, y, z, yaw):
+    def update_local(self, x, y, z, yaw, extra_state=None):
         self.process_events()
         self.local_state = {'x': float(x), 'y': float(y), 'z': float(z), 'yaw': float(yaw)}
+        if isinstance(extra_state, dict):
+            self.local_state.update(extra_state)
         now = time.monotonic()
-        if self.running and self.status in ('HOSTING', 'CONNECTED') and (now - self.last_send >= NETWORK_SEND_INTERVAL):
+        if self.running and (now - self.last_send >= NETWORK_SEND_INTERVAL):
             self.last_send = now
             self._send({'type': 'state', 'position': dict(self.local_state)})
 
@@ -3299,6 +3309,9 @@ class LEROMultiplayer:
         self.is_host = False
         self.status = 'OFFLINE'
         print('Multiplayer disconnected.')
+
+    def close(self):
+        self.disconnect()
 
 
 def emit(surf, pts, color):
@@ -3539,7 +3552,37 @@ class Game:
             print('Could not join LERO room:', exc)
 
     def update_network(self, dt):
-        self.network.update_local(self.px, self.py, self.pz, self.pyaw)
+        vehicle = None
+        if self.driving is not None:
+            car = self.driving
+            vehicle = {
+                'type': 'car', 'x': float(car.x), 'y': float(car.y),
+                'z': float(car.z), 'yaw': float(car.h),
+                'color': int(car.color)
+            }
+        elif self.flying and self.plane is not None:
+            plane = self.plane
+            vehicle = {
+                'type': 'plane', 'x': float(plane.x), 'y': float(plane.y),
+                'z': float(plane.z), 'yaw': float(plane.yaw),
+                'pitch': float(plane.pitch)
+            }
+
+        engine_objects = []
+        for obj in self.engine.objects[:64]:
+            engine_objects.append({
+                'name': str(obj.get('name', 'Object'))[:40],
+                'pos': [float(v) for v in obj['pos']],
+                'color': [int(_clamp(int(c), 0, 255)) for c in obj['color']],
+                'yaw': float(obj.get('yaw', 0.0)),
+                'extents': [max(0.1, float(v)) for v in obj['mesh'].extents],
+                'physics': bool(obj.get('physics', True))
+            })
+
+        self.network.update_local(
+            self.px, self.py, self.pz, self.pyaw,
+            {'vehicle': vehicle, 'engine_objects': engine_objects}
+        )
         self.remote_players = self.network.get_remote_players()
 
     # ------------------------------------------------------------ caves
