@@ -64,8 +64,9 @@ PLAYER ASSETS:
 
 MULTIPLAYER:
 
-    Mac and Windows players can join the same room
-    using the room code displayed by the host.
+    Mac-to-Mac, Mac-to-Windows and Windows-to-Windows are supported.
+    Players share room codes, player positions, vehicles and visible
+    sandbox prop transforms through the same cross-platform server.
 """
 import math
 import os
