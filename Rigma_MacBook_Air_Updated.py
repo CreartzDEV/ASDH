@@ -3,7 +3,8 @@
 Custom Rat Player + Sandbox Game Engine + Cross-Platform Online Multiplayer
 
 + Bigger open world (3200 x 3200 units) with hills, mountains, caves and cabins
-+ Drivable cars with drifting (top speed 50 MPH)
++ Faster drivable cars with drifting (top speed 105 MPH)
++ Flyable planes with takeoff and landing
 
 INSTALL:
 
@@ -19,6 +20,8 @@ CONTROLS:
     Mouse drag = Rotate camera
     Mouse wheel = Zoom
     M = Show / hide the minimap
+    B = Spawn / enter a plane
+    G = Exit a landed plane or car
     COMMAND + L = Graphics quality (lower = faster)
     COMMAND + F = Toggle ENGINE mode
     H = Create online room
@@ -31,6 +34,12 @@ CARS:
     Walk into a parked car and you climb in and start driving.
     W / Up = Gas            S / Down = Brake / reverse
     A / D = Steer           SPACE = Handbrake (hold it to drift)
+
+PLANES:
+    B = Spawn / enter a plane
+    W / S = Throttle / brake
+    A / D = Turn             UP / DOWN = Pitch
+    G = Exit after landing and stopping
     G = Get out
 
 ENGINE MODE:
@@ -115,10 +124,10 @@ CAVE_RGB = np.array((46, 40, 44), float)
 # Cars. One world unit is treated as one metre, so 50 MPH is about 22.35 units/s.
 CAR_COLORS = [(190, 40, 40), (40, 80, 190), (230, 230, 232), (55, 58, 66), (235, 190, 45), (30, 125, 90), (120, 60, 150)]
 MPH_PER_UNIT = 2.23694
-CAR_TOP = 50.0 / MPH_PER_UNIT
-CAR_ACCEL = 9.0
+CAR_TOP = 105.0 / MPH_PER_UNIT
+CAR_ACCEL = 16.0
 CAR_BRAKE = 26.0
-CAR_REV_TOP = 7.0
+CAR_REV_TOP = 11.0
 CAR_COAST = 0.6
 CAR_GRIP = 9.0
 CAR_DRIFT_GRIP = 1.5
@@ -416,6 +425,32 @@ class Proto:
         else:
             col = np.tile(np.array(color, float), (len(tri), 1))
         return (tri, nrm, col, self.bias)
+
+
+class Plane:
+    """A simple flyable single-engine plane. Forward is local +Z."""
+    def __init__(self, x, y, z, yaw):
+        parts = [
+            (box(0, 0.72, 0.0, 0.9, 0.82, 6.2), (205, 210, 218), 0.0),
+            (box(0, 1.12, 0.65, 0.72, 0.55, 1.45), (90, 155, 205), 1.0),
+            (box(0, 0.78, 0.25, 12.0, 0.22, 2.0), (190, 35, 35), 0.0),
+            (box(0, 0.88, -2.35, 4.0, 0.18, 1.05), (190, 35, 35), 0.0),
+            (box(0, 1.48, -2.55, 0.2, 1.25, 0.95), (190, 35, 35), 0.0),
+            (box(0, 0.35, 2.55, 0.55, 0.32, 0.65), (70, 75, 82), 0.0),
+            (box(0, 0.35, -1.9, 0.45, 0.3, 0.55), (70, 75, 82), 0.0),
+        ]
+        self.proto = Proto(parts)
+        self.x, self.y, self.z = float(x), float(y), float(z)
+        self.yaw, self.pitch = float(yaw), 0.0
+        self.speed, self.vy = 0.0, 0.0
+
+    def render_data(self):
+        rp = tf.rotation_matrix(-self.pitch, [1, 0, 0])[:3, :3]
+        ry = rot_y(self.yaw)
+        pos = np.array([self.x, self.y, self.z], float)
+        tri = (self.proto.tri @ rp.T) @ ry.T + pos
+        nrm = (self.proto.nrm @ rp.T) @ ry.T
+        return (tri, nrm, self.proto.col, self.proto.bias)
 
 
 WALLS = [(240, 226, 192), (222, 196, 160), (200, 215, 230), (235, 205, 205), (210, 230, 205), (245, 240, 220), (190, 170, 150), (225, 215, 235)]
@@ -875,12 +910,49 @@ class World:
         self.landmarks.append((x, z))
 
     def add_clock_tower(self, x, z):
-        parts = [(box(0, 0, 0, 6, 26, 6), (200, 180, 150), 0.0), (pyramid(0, 26, 0, 3.8, 8), (150, 52, 46), 0.5)]
-        for dx, dz, w, d in ((0, -3.1, 3.6, 0.3), (0, 3.1, 3.6, 0.3), (-3.1, 0, 0.3, 3.6), (3.1, 0, 0.3, 3.6)):
-            parts.append((box(dx, 19, dz, w, 3.6, d), (250, 250, 245), 2.0))
+        # Hollow tower shell with a clear front entrance.
+        parts = [
+            (box(0, -0.05, 0, 5.55, 0.25, 5.55), (155, 145, 132), 0.0),
+            (box(0, 0, 2.82, 6.0, 26.0, 0.36), (200, 180, 150), 0.0),
+            (box(-2.82, 0, 0, 0.36, 26.0, 6.0), (200, 180, 150), 0.0),
+            (box(2.82, 0, 0, 0.36, 26.0, 6.0), (200, 180, 150), 0.0),
+            (box(-2.1, 0, -2.82, 1.8, 22.0, 0.36), (200, 180, 150), 0.0),
+            (box(2.1, 0, -2.82, 1.8, 22.0, 0.36), (200, 180, 150), 0.0),
+            (box(0, 22.0, -2.82, 2.4, 4.0, 0.36), (200, 180, 150), 0.0),
+            (pyramid(0, 26, 0, 3.8, 8), (150, 52, 46), 0.5),
+        ]
+        # Clock faces and hands on all four sides.
+        for side in (-1, 1):
+            parts.extend([
+                (box(0, 19.0, side * 3.04, 2.45, 2.45, 0.12), (245, 240, 220), 2.0),
+                (box(0, 19.55, side * 3.12, 0.12, 1.0, 0.08), (45, 45, 48), 3.0),
+                (box(0.35, 19.0, side * 3.12, 0.8, 0.12, 0.08), (45, 45, 48), 3.0),
+                (box(side * 3.04, 19.0, 0, 0.12, 2.45, 2.45), (245, 240, 220), 2.0),
+                (box(side * 3.12, 19.55, 0, 0.08, 1.0, 0.12), (45, 45, 48), 3.0),
+                (box(side * 3.12, 19.0, 0.35, 0.08, 0.12, 0.8), (45, 45, 48), 3.0),
+            ])
+        # Decorative spiral staircase inside the tower.
+        stairs = []
+        for i in range(28):
+            side, step = divmod(i, 7)
+            offset = -1.65 + step * 0.55
+            if side == 0: sx, sz = offset, -1.65
+            elif side == 1: sx, sz = 1.65, offset
+            elif side == 2: sx, sz = -offset, 1.65
+            else: sx, sz = -1.65, -offset
+            sy = i * 0.72
+            parts.append((box(sx, sy, sz, 1.25, 0.22, 1.25), (165, 155, 142), 0.0))
+            stairs.append((sx, sz, sy + 0.22))
         base = self.gy(x, z)
         self.put(x, z, Proto(parts).place(x, base, z))
-        self.add_collider(x - 3.2, x + 3.2, z - 3.2, z + 3.2, 99.0)
+        # Collision follows the walls and deliberately leaves the doorway open.
+        self.add_collider(x - 3.0, x + 3.0, z + 2.64, z + 3.0, base + 26.0)
+        self.add_collider(x - 3.0, x - 2.64, z - 3.0, z + 3.0, base + 26.0)
+        self.add_collider(x + 2.64, x + 3.0, z - 3.0, z + 3.0, base + 26.0)
+        self.add_collider(x - 3.0, x - 1.2, z - 3.0, z - 2.64, base + 22.0)
+        self.add_collider(x + 1.2, x + 3.0, z - 3.0, z - 2.64, base + 22.0)
+        for sx, sz, top in stairs:
+            self.add_collider(x + sx - 0.62, x + sx + 0.62, z + sz - 0.62, z + sz + 0.62, base + top)
         self.landmarks.append((x, z))
 
     def add_fountain(self, x, z):
@@ -2634,9 +2706,8 @@ class Game:
         pygame.quit()
 
 
-if __name__ == '__main__':
-    Game().run()
-    # =====================================================================
+# The first-half launch is disabled so the final, complete Game definition runs once.
+# =====================================================================
 #  PIECE 2 of 2: rendering, engine mode, multiplayer, Game and main loop.
 #  Paste this directly under Piece 1.
 # =====================================================================
@@ -3261,11 +3332,14 @@ class Game:
         self.small = pygame.font.Font(None, 26)
         t0 = time.time()
         self.world = World()
+        self.caves = self.world.caves
         print('World generated in %.1fs' % (time.time() - t0))
         self.cars = [Car(x, z, h, c) for x, z, h, c in self.world.car_spots]
         for car in self.cars:
             car.y = height_at(car.x, car.z)
         self.driving = None
+        self.plane = None
+        self.flying = False
         self.drifting = False
         self.exit_cooldown = 0.0
         self.in_cave = None
@@ -3603,6 +3677,75 @@ class Game:
         if not (keys[pygame.K_q] or keys[pygame.K_e]):
             self.cyaw += angle_diff(car.h, self.cyaw) * min(1.0, 2.0 * dt)
 
+    def enter_plane(self):
+        if self.driving is not None:
+            return
+        if self.plane is None:
+            fx, fz = math.sin(self.cyaw), math.cos(self.cyaw)
+            x, z = self.px + fx * 8.0, self.pz + fz * 8.0
+            self.plane = Plane(x, height_at(x, z), z, self.cyaw)
+        self.flying = True
+        self.px, self.py, self.pz = self.plane.x, self.plane.y, self.plane.z
+        self.pyaw = self.plane.yaw
+        self.vy = 0.0
+        self.grounded = True
+        print('Plane ready: W/S throttle, A/D turn, UP/DOWN pitch, G exits after landing.')
+
+    def exit_plane(self):
+        if not self.flying or self.plane is None:
+            return
+        ground = height_at(self.plane.x, self.plane.z)
+        if self.plane.y > ground + 1.2 or self.plane.speed > 3.0:
+            print('Land and slow the plane before exiting.')
+            return
+        self.flying = False
+        self.px = self.plane.x - math.sin(self.plane.yaw) * 3.0
+        self.pz = self.plane.z - math.cos(self.plane.yaw) * 3.0
+        self.py = height_at(self.px, self.pz)
+        self.floor = self.py
+        self.vy = 0.0
+        self.grounded = True
+        self.pyaw = self.plane.yaw
+        self.exit_cooldown = EXIT_COOLDOWN
+
+    def update_plane(self, dt, keys):
+        plane = self.plane
+        if plane is None:
+            self.flying = False
+            return
+        if keys[pygame.K_w]:
+            plane.speed += 18.0 * dt
+        elif keys[pygame.K_s]:
+            plane.speed -= 26.0 * dt
+        else:
+            plane.speed -= 0.65 * dt
+        plane.speed = _clamp(plane.speed, 0.0, 70.0)
+        pitch_input = int(bool(keys[pygame.K_UP])) - int(bool(keys[pygame.K_DOWN]))
+        plane.pitch = _clamp(plane.pitch + pitch_input * 0.58 * dt, -0.38, 0.48)
+        if pitch_input == 0:
+            plane.pitch *= max(0.0, 1.0 - 0.32 * dt)
+        steer = int(bool(keys[pygame.K_d] or keys[pygame.K_RIGHT])) - int(bool(keys[pygame.K_a] or keys[pygame.K_LEFT]))
+        plane.yaw += steer * min(1.0, plane.speed / 12.0) * 0.78 * dt
+        lift = 9.8 * (plane.speed / 42.0) ** 2
+        plane.vy += (lift + plane.speed * math.sin(plane.pitch) * 0.55 - 9.8) * dt
+        plane.vy = _clamp(plane.vy, -24.0, 24.0)
+        plane.x += math.sin(plane.yaw) * plane.speed * dt
+        plane.z += math.cos(plane.yaw) * plane.speed * dt
+        plane.y += plane.vy * dt
+        ground = height_at(plane.x, plane.z)
+        if plane.y <= ground:
+            plane.y = ground
+            if plane.vy < 0.0:
+                plane.vy = 0.0
+            if plane.speed < 20.0:
+                plane.pitch = max(0.0, plane.pitch)
+        self.px, self.py, self.pz = plane.x, plane.y, plane.z
+        self.floor = ground
+        self.pyaw = plane.yaw
+        self.grounded = plane.y <= ground + 0.02
+        self.amp = 0.0
+        self.swing = 0.0
+
     def update_smoke(self, dt):
         alive = []
         for p in self.smoke:
@@ -3722,7 +3865,9 @@ class Game:
         else:
             if self.engine.playing:
                 self.engine.update(dt, keys)
-            if self.driving is not None:
+            if self.flying:
+                self.update_plane(dt, keys)
+            elif self.driving is not None:
                 self.update_driving(dt, keys)
             else:
                 self.update_walking(dt, keys)
@@ -3731,9 +3876,9 @@ class Game:
 
     # ------------------------------------------------------------ camera
     def camera(self):
-        riding = self.driving is not None
-        lift = 1.5 if riding else 2.8
-        dist = min(self.cdist, 5.5) if self.in_cave is not None else self.cdist
+        riding = self.driving is not None or self.flying
+        lift = 2.5 if self.flying else (1.5 if self.driving is not None else 2.8)
+        dist = max(self.cdist, 22.0) if self.flying else (min(self.cdist, 5.5) if self.in_cave is not None else self.cdist)
         target = np.array([self.px, self.py + lift, self.pz])
         cp = math.cos(self.cpitch)
         off = np.array([-math.sin(self.cyaw) * cp, math.sin(self.cpitch), -math.cos(self.cyaw) * cp])
@@ -3750,17 +3895,10 @@ class Game:
     # ------------------------------------------------------------ drawing
     def draw_sky(self, M, f, dt):
         s = self.screen
-        angle = self.day_phase % 1.0 * 2.0 * math.pi
-        sun_y = math.sin(angle)
-        self.sun_dir = unit(math.cos(angle) * 0.55, sun_y, -0.45)
-        self.daylight = 0.12 + 0.88 * max(0.0, sun_y) ** 0.62
-        top_day = np.array(SKY_TOP, float)
-        horizon_day = np.array(SKY_HORIZON, float)
-        night_top = np.array((7, 12, 32), float)
-        night_horizon = np.array((30, 38, 58), float)
-        night_mix = 1.0 - self.daylight
-        top = top_day * (1.0 - night_mix) + night_top * night_mix
-        horizon = horizon_day * (1.0 - night_mix) + night_horizon * night_mix
+        self.sun_dir = SUN_DIR.copy()
+        self.daylight = 1.0
+        top = np.array(SKY_TOP, float)
+        horizon = np.array(SKY_HORIZON, float)
         self.hy = HH + FOCAL * f[1] / math.sqrt(max(1e-06, 1 - f[1] ** 2))
         horizon_screen = max(0, min(H, int(self.hy)))
         s.fill(tuple(np.clip(top, 0, 255).astype(int)))
@@ -3771,22 +3909,13 @@ class Game:
             color = np.clip(top * (1.0 - t) + horizon * t, 0, 255).astype(int)
             pygame.draw.rect(s, tuple(color), (0, y0, W, max(1, y1 - y0)))
         sc = M @ self.sun_dir
-        if sc[2] > 0.1 and sun_y > -0.08:
+        if sc[2] > 0.1:
             sx = HW + sc[0] / sc[2] * FOCAL
             sy = HH - sc[1] / sc[2] * FOCAL
             if -100 < sx < W + 100 and -100 < sy < H + 100:
                 s.blit(self.glow, (sx - 160, sy - 160))
-                sun_color = (255, 244, 170) if self.daylight > 0.45 else (255, 150, 105)
-                pygame.draw.circle(s, sun_color, (int(sx), int(sy)), 34)
+                pygame.draw.circle(s, (255, 244, 170), (int(sx), int(sy)), 34)
                 pygame.draw.circle(s, (255, 252, 225), (int(sx), int(sy)), 24)
-        if self.daylight < 0.55:
-            mc = M @ -self.sun_dir
-            if mc[2] > 0.15:
-                mx = HW + mc[0] / mc[2] * FOCAL
-                my = HH - mc[1] / mc[2] * FOCAL
-                pygame.draw.circle(s, (190, 205, 225), (int(mx), int(my)), 15)
-                pygame.draw.circle(s, (225, 232, 245), (int(mx - 4), int(my - 3)), 11)
-        cloud_color = tuple(np.clip(np.array((244, 246, 249)) * (0.3 + 0.7 * self.daylight), 0, 255).astype(int))
         for c in self.clouds:
             c[0] += 0.004 * dt
             az, el, size = c
@@ -3799,9 +3928,11 @@ class Game:
             k = size * FOCAL / cc[2]
             for dx, dy, sz in ((-1.0, 0.1, 0.8), (0.0, -0.25, 1.1), (1.0, 0.1, 0.85), (0.4, 0.2, 0.9), (-0.45, 0.2, 0.8)):
                 w, h = (k * sz * 1.1, k * sz * 0.6)
-                pygame.draw.ellipse(s, cloud_color, (cx + dx * k - w / 2, cy + dy * k * 0.6 - h / 2, w, h))
+                pygame.draw.ellipse(s, (244, 246, 249), (cx + dx * k - w / 2, cy + dy * k * 0.6 - h / 2, w, h))
 
     def draw_lamp_glows(self, cam, M):
+        # Lamps remain off because the world is permanently in daytime.
+        return
         layer = self.lamp_glow_layer
         layer.fill((0, 0, 0, 0))
         if self.daylight > 0.72:
@@ -3884,18 +4015,12 @@ class Game:
 
     def draw(self, dt=0.016):
         self.time += dt
-        self.day_phase = (self.day_phase + dt / 240.0) % 1.0
+        self.daylight = 1.0
         cam, M, f = self.camera()
         self.draw_sky(M, f, dt)
         s = self.screen
         self.ground.render(s, cam, M, self.hy, self.quality, self.time)
-        if self.daylight < 0.98:
-            tint = pygame.Surface((W, H), pygame.SRCALPHA)
-            alpha = int((1.0 - self.daylight) * 105)
-            pygame.draw.rect(tint, (8, 13, 35, alpha), (0, max(0, int(self.hy)), W, H))
-            s.blit(tint, (0, 0))
-
-        riding = self.driving is not None
+        riding = self.driving is not None or self.flying
         self.draw_lamp_glows(cam, M)
         if not riding:
             self.draw_shadow(cam, M)
@@ -3923,6 +4048,10 @@ class Game:
                 continue
             tri, nrm, col, bias = self.world.cars[car.color].place(car.x, car.y, car.z, car.h)
             add(tri, nrm, col, bias)
+
+        if self.plane is not None and math.hypot(self.plane.x - cam[0], self.plane.z - cam[2]) < CULL_DIST + 30.0:
+            pt, pn, pc, pb = self.plane.render_data()
+            add(pt, pn, pc, pb)
 
         if not riding:
             result = self.model.build(np.array([self.px, self.py, self.pz]), self.pyaw + self.model_yaw_offset, self.swing)
@@ -3960,6 +4089,8 @@ class Game:
 
         for peer in self.remote_players.values():
             pygame.draw.circle(s, (255, 80, 80), P(peer['x'], peer['z']), 3)
+        if self.plane is not None:
+            pygame.draw.circle(s, (255, 180, 45), P(self.plane.x, self.plane.z), 4)
         if self.driving is not None:
             pygame.draw.circle(s, (255, 150, 40), P(self.driving.x, self.driving.z), 3)
         if self.in_cave is not None:
@@ -3988,7 +4119,10 @@ class Game:
                 s.blit(self.small.render('Selected: ' + selected['name'], True, (255, 230, 100)), (20, 45))
             return
 
-        if self.driving is not None:
+        if self.flying and self.plane is not None:
+            draw_text(s, self.mid, 'PLANE  %d MPH' % round(self.plane.speed * MPH_PER_UNIT), (20, 12), (255, 255, 255))
+            draw_text(s, self.small, 'W/S throttle  A/D turn  UP/DOWN pitch  G exit after landing', (20, 58), (255, 255, 255))
+        elif self.driving is not None:
             mph = math.hypot(self.driving.vx, self.driving.vz) * MPH_PER_UNIT
             draw_text(s, self.mid, '%d MPH' % round(mph), (20, 12), (255, 255, 255))
             if self.drifting:
@@ -4024,8 +4158,14 @@ class Game:
                         print('Graphics quality:', self.quality, '(1=highest, 4=fastest)')
                     elif self.mode == 'LERO' and e.key == pygame.K_m:
                         self.show_map = not self.show_map
-                    elif self.mode == 'LERO' and e.key == pygame.K_g and self.driving is not None:
-                        self.exit_car()
+                    elif self.mode == 'LERO' and e.key == pygame.K_b:
+                        if not self.flying:
+                            self.enter_plane()
+                    elif self.mode == 'LERO' and e.key == pygame.K_g:
+                        if self.flying:
+                            self.exit_plane()
+                        elif self.driving is not None:
+                            self.exit_car()
                     elif self.mode == 'LERO' and e.key == pygame.K_h:
                         self.start_host()
                     elif self.mode == 'LERO' and e.key == pygame.K_j:
