@@ -2975,7 +2975,7 @@ class EngineScene:
                 velocity[1] -= gravity * dt
                 obj['pos'] += velocity * dt
                 half_y = float(obj['mesh'].extents[1]) * 0.5
-                floor = height_at(obj['pos'][0], obj['pos'][2])
+                floor = ground_h(obj['pos'][0], obj['pos'][2])
                 if obj['pos'][1] < floor + half_y:
                     obj['pos'][1] = floor + half_y
                     velocity[1] = -velocity[1] * 0.16 if abs(velocity[1]) > 1.2 else 0.0
@@ -2994,8 +2994,8 @@ class EngineScene:
                     delta = b['pos'] - a['pos']
                     overlap = np.array([ahx + bhx - abs(delta[0]), (ea[1] + eb[1]) * 0.5 - abs(delta[1]), ahz + bhz - abs(delta[2])])
                     if np.all(overlap > 0):
-                        ga = height_at(a['pos'][0], a['pos'][2]) + ea[1] * 0.5 + 0.03
-                        gb = height_at(b['pos'][0], b['pos'][2]) + eb[1] * 0.5 + 0.03
+                        ga = ground_h(a['pos'][0], a['pos'][2]) + ea[1] * 0.5 + 0.03
+                        gb = ground_h(b['pos'][0], b['pos'][2]) + eb[1] * 0.5 + 0.03
                         both_grounded = a['pos'][1] <= ga and b['pos'][1] <= gb
                         if both_grounded:
                             axis = 0 if overlap[0] <= overlap[2] else 2
@@ -3336,7 +3336,7 @@ class Game:
         print('World generated in %.1fs' % (time.time() - t0))
         self.cars = [Car(x, z, h, c) for x, z, h, c in self.world.car_spots]
         for car in self.cars:
-            car.y = height_at(car.x, car.z)
+            car.y = ground_h(car.x, car.z)
         self.driving = None
         self.plane = None
         self.flying = False
@@ -3469,7 +3469,7 @@ class Game:
         self.in_cave = None
         self.px = cv['mx'] - cv['dx'] * 3.5
         self.pz = cv['mz'] - cv['dz'] * 3.5
-        self.py = height_at(self.px, self.pz)
+        self.py = ground_h(self.px, self.pz)
         self.floor = self.py
         self.vy = 0.0
         self.grounded = True
@@ -3499,7 +3499,7 @@ class Game:
             ex, ez = car.x - rx * CAR_EXIT_GAP, car.z - rz * CAR_EXIT_GAP
             side = -1.0
         self.px, self.pz = ex, ez
-        self.py = height_at(ex, ez)
+        self.py = ground_h(ex, ez)
         self.floor = self.py
         self.vy = 0.0
         self.grounded = True
@@ -3525,7 +3525,7 @@ class Game:
     def resolve_car(self, car, nx, nz):
         """Keep a car out of buildings, trees, rocks, ponds, other cars and off the map edge."""
         hit = None
-        ground = height_at(nx, nz)
+        ground = ground_h(nx, nz)
         h = car.h
         fx, fz = math.sin(h), math.cos(h)
         for _ in range(2):
@@ -3598,8 +3598,8 @@ class Game:
         vl = car.vx * rx + car.vz * rz
 
         # Slope along the direction of travel. Uphill pulls back, downhill pushes forward.
-        ahead = height_at(car.x + fx * 1.5, car.z + fz * 1.5)
-        behind = height_at(car.x - fx * 1.5, car.z - fz * 1.5)
+        ahead = ground_h(car.x + fx * 1.5, car.z + fz * 1.5)
+        behind = ground_h(car.x - fx * 1.5, car.z - fz * 1.5)
         grade = (ahead - behind) / 3.0
         vf -= grade * CAR_SLOPE_PULL * dt
 
@@ -3655,7 +3655,7 @@ class Game:
                 car.vx *= 0.75
                 car.vz *= 0.75
         car.x, car.z = nx, nz
-        car.y = height_at(nx, nz)
+        car.y = ground_h(nx, nz)
 
         self.drifting = drifting
         if drifting and random.random() < 0.7:
@@ -3683,7 +3683,7 @@ class Game:
         if self.plane is None:
             fx, fz = math.sin(self.cyaw), math.cos(self.cyaw)
             x, z = self.px + fx * 8.0, self.pz + fz * 8.0
-            self.plane = Plane(x, height_at(x, z), z, self.cyaw)
+            self.plane = Plane(x, ground_h(x, z), z, self.cyaw)
         self.flying = True
         self.px, self.py, self.pz = self.plane.x, self.plane.y, self.plane.z
         self.pyaw = self.plane.yaw
@@ -3694,14 +3694,14 @@ class Game:
     def exit_plane(self):
         if not self.flying or self.plane is None:
             return
-        ground = height_at(self.plane.x, self.plane.z)
+        ground = ground_h(self.plane.x, self.plane.z)
         if self.plane.y > ground + 1.2 or self.plane.speed > 3.0:
             print('Land and slow the plane before exiting.')
             return
         self.flying = False
         self.px = self.plane.x - math.sin(self.plane.yaw) * 3.0
         self.pz = self.plane.z - math.cos(self.plane.yaw) * 3.0
-        self.py = height_at(self.px, self.pz)
+        self.py = ground_h(self.px, self.pz)
         self.floor = self.py
         self.vy = 0.0
         self.grounded = True
@@ -3732,7 +3732,7 @@ class Game:
         plane.x += math.sin(plane.yaw) * plane.speed * dt
         plane.z += math.cos(plane.yaw) * plane.speed * dt
         plane.y += plane.vy * dt
-        ground = height_at(plane.x, plane.z)
+        ground = ground_h(plane.x, plane.z)
         if plane.y <= ground:
             plane.y = ground
             if plane.vy < 0.0:
@@ -3811,7 +3811,7 @@ class Game:
                     self.pz = z1 + r
 
         if self.in_cave is None:
-            floor = height_at(self.px, self.pz) - water_depth_at(self.px, self.pz)
+            floor = ground_h(self.px, self.pz) - water_depth_at(self.px, self.pz)
         else:
             floor = 0.0
         for x0, x1, z0, z1, top in self.world.near(self.px, self.pz):
@@ -3883,7 +3883,7 @@ class Game:
         cp = math.cos(self.cpitch)
         off = np.array([-math.sin(self.cyaw) * cp, math.sin(self.cpitch), -math.cos(self.cyaw) * cp])
         cam = target + off * dist
-        ground = 0.0 if self.in_cave is not None else height_at(cam[0], cam[2])
+        ground = 0.0 if self.in_cave is not None else ground_h(cam[0], cam[2])
         cam[1] = max(cam[1], ground + 0.8)
         f = target - cam
         f /= np.linalg.norm(f)
