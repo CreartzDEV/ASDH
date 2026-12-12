@@ -1561,7 +1561,15 @@ def _read_pos(packet):
     pos = packet.get('position') or packet.get('state') or {}
     if not isinstance(pos, dict):
         pos = {}
-    return {'x': float(pos.get('x', 0)), 'y': float(pos.get('y', 0)), 'z': float(pos.get('z', 0)), 'yaw': float(pos.get('yaw', 0)), 'name': 'Player'}
+    return {
+        'x': float(pos.get('x', 0)),
+        'y': float(pos.get('y', 0)),
+        'z': float(pos.get('z', 0)),
+        'yaw': float(pos.get('yaw', 0)),
+        'name': 'Player',
+        'vehicle': pos.get('vehicle') if isinstance(pos.get('vehicle'), dict) else None,
+        'engine_objects': pos.get('engine_objects', []) if isinstance(pos.get('engine_objects', []), list) else []
+    }
 
 
 class LEROMultiplayer:
@@ -1684,9 +1692,11 @@ class LEROMultiplayer:
                     self.running = False
                     self.remote_players.clear()
 
-    def update_local(self, x, y, z, yaw):
+    def update_local(self, x, y, z, yaw, extra_state=None):
         self.process_events()
         self.local_state = {'x': float(x), 'y': float(y), 'z': float(z), 'yaw': float(yaw)}
+        if isinstance(extra_state, dict):
+            self.local_state.update(extra_state)
         now = time.monotonic()
         if self.running and self.status in ('HOSTING', 'CONNECTED') and (now - self.last_send >= NETWORK_SEND_INTERVAL):
             self.last_send = now
@@ -1943,6 +1953,7 @@ class Game:
         self.cdist = 15.0
         self.network = LEROMultiplayer()
         self.remote_players = {}
+        self.remote_planes = {}
         self.glow = pygame.Surface((320, 320), pygame.SRCALPHA)
         for r in range(160, 0, -4):
             a = int(120 * (1 - r / 160) ** 2.2)
@@ -2015,7 +2026,37 @@ class Game:
             print('Could not join LERO room:', exc)
 
     def update_network(self, dt):
-        self.network.update_local(self.px, self.py, self.pz, self.pyaw)
+        vehicle = None
+        if self.driving is not None:
+            car = self.driving
+            vehicle = {
+                'type': 'car', 'x': float(car.x), 'y': float(car.y),
+                'z': float(car.z), 'yaw': float(car.h),
+                'color': int(car.color)
+            }
+        elif self.flying and self.plane is not None:
+            plane = self.plane
+            vehicle = {
+                'type': 'plane', 'x': float(plane.x), 'y': float(plane.y),
+                'z': float(plane.z), 'yaw': float(plane.yaw),
+                'pitch': float(plane.pitch)
+            }
+
+        engine_objects = []
+        for obj in self.engine.objects[:64]:
+            engine_objects.append({
+                'name': str(obj.get('name', 'Object'))[:40],
+                'pos': [float(v) for v in obj['pos']],
+                'color': [int(_clamp(int(c), 0, 255)) for c in obj['color']],
+                'yaw': float(obj.get('yaw', 0.0)),
+                'extents': [max(0.1, float(v)) for v in obj['mesh'].extents],
+                'physics': bool(obj.get('physics', True))
+            })
+
+        self.network.update_local(
+            self.px, self.py, self.pz, self.pyaw,
+            {'vehicle': vehicle, 'engine_objects': engine_objects}
+        )
         self.remote_players = self.network.get_remote_players()
 
     # ------------------------------------------------------------ caves
@@ -2569,12 +2610,58 @@ class Game:
                 pt, pn, pc, pb = result
                 add(pt, pn, submerge(pt, pc), pb)
 
-        for peer in self.remote_players.values():
-            peer_result = self.model.build(np.array([peer['x'], peer['y'], peer['z']]), peer['yaw'] + self.model_yaw_offset, 0.0)
-            if peer_result is None:
-                continue
-            rt, rn, rc, rb = peer_result
-            add(rt, rn, submerge(rt, rc), rb)
+        active_remote_ids = set()
+        for peer_id, peer in self.remote_players.items():
+            vehicle = peer.get('vehicle')
+            if isinstance(vehicle, dict) and vehicle.get('type') == 'car':
+                color_id = int(_clamp(int(vehicle.get('color', 0)), 0, len(self.world.cars) - 1))
+                tri, nrm, col, bias = self.world.cars[color_id].place(
+                    float(vehicle.get('x', peer['x'])),
+                    float(vehicle.get('y', peer['y'])),
+                    float(vehicle.get('z', peer['z'])),
+                    float(vehicle.get('yaw', peer['yaw']))
+                )
+                add(tri, nrm, col, bias)
+            elif isinstance(vehicle, dict) and vehicle.get('type') == 'plane':
+                active_remote_ids.add(peer_id)
+                remote_plane = self.remote_planes.get(peer_id)
+                if remote_plane is None:
+                    remote_plane = Plane(0.0, 0.0, 0.0, 0.0)
+                    self.remote_planes[peer_id] = remote_plane
+                remote_plane.x = float(vehicle.get('x', peer['x']))
+                remote_plane.y = float(vehicle.get('y', peer['y']))
+                remote_plane.z = float(vehicle.get('z', peer['z']))
+                remote_plane.yaw = float(vehicle.get('yaw', peer['yaw']))
+                remote_plane.pitch = float(vehicle.get('pitch', 0.0))
+                pt, pn, pc, pb = remote_plane.render_data()
+                add(pt, pn, pc, pb)
+            else:
+                peer_result = self.model.build(
+                    np.array([peer['x'], peer['y'], peer['z']]),
+                    peer['yaw'] + self.model_yaw_offset, 0.0
+                )
+                if peer_result is not None:
+                    rt, rn, rc, rb = peer_result
+                    add(rt, rn, submerge(rt, rc), rb)
+
+            for remote_obj in peer.get('engine_objects', [])[:64]:
+                try:
+                    ext = np.asarray(remote_obj.get('extents', [2, 2, 2]), float)
+                    pos = np.asarray(remote_obj.get('pos', [0, 0, 0]), float)
+                    color = tuple(int(_clamp(int(c), 0, 255)) for c in remote_obj.get('color', [160, 160, 160]))
+                    if ext.shape != (3,) or pos.shape != (3,) or not np.isfinite(ext).all() or not np.isfinite(pos).all():
+                        continue
+                    mesh = trimesh.creation.box(extents=np.maximum(ext, 0.1))
+                    mesh.apply_transform(tf.rotation_matrix(float(remote_obj.get('yaw', 0.0)), [0, 1, 0]))
+                    mesh.apply_translation(pos)
+                    rt, rn = mesh_tris(mesh)
+                    add(rt, rn, np.tile(np.asarray(color, float), (len(rt), 1)), np.zeros(len(rt)))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+
+        for peer_id in list(self.remote_planes):
+            if peer_id not in active_remote_ids:
+                self.remote_planes.pop(peer_id, None)
 
         engine_data = self.engine.render_data()
         if engine_data is not None:
