@@ -8,7 +8,7 @@ Custom Rat Player + Sandbox Game Engine + Cross-Platform Online Multiplayer
 
 INSTALL:
 
-    python3 -m pip install pygame trimesh numpy pillow websocket-client
+    python3 -m pip install pygame trimesh numpy pillow websocket-client certifi
 
 CONTROLS:
 
@@ -80,6 +80,8 @@ import numpy as np
 import pygame
 import trimesh
 import websocket
+import ssl
+import certifi
 from trimesh import transformations as tf
 
 W, H = (1000, 620)
@@ -1603,7 +1605,7 @@ class LEROMultiplayer:
         self.status = 'CONNECTING'
         self.running = True
         self.ws = websocket.WebSocketApp(SERVER_URL, on_open=self._on_open, on_message=self._on_message, on_error=self._on_error, on_close=self._on_close)
-        self.ws_thread = threading.Thread(target=self.ws.run_forever, kwargs={'ping_interval': 25, 'ping_timeout': 10}, daemon=True)
+        self.ws_thread = threading.Thread(target=self.ws.run_forever, kwargs={'ping_interval': 25, 'ping_timeout': 10, 'sslopt': {'cert_reqs': ssl.CERT_REQUIRED, 'ca_certs': certifi.where()}}, daemon=True)
         self.ws_thread.start()
 
     def create_room(self):
@@ -3180,7 +3182,7 @@ class LEROMultiplayer:
         self.status = 'CONNECTING'
         self.running = True
         self.ws = websocket.WebSocketApp(SERVER_URL, on_open=self._on_open, on_message=self._on_message, on_error=self._on_error, on_close=self._on_close)
-        self.ws_thread = threading.Thread(target=self.ws.run_forever, kwargs={'ping_interval': 25, 'ping_timeout': 10}, daemon=True)
+        self.ws_thread = threading.Thread(target=self.ws.run_forever, kwargs={'ping_interval': 25, 'ping_timeout': 10, 'sslopt': {'cert_reqs': ssl.CERT_REQUIRED, 'ca_certs': certifi.where()}}, daemon=True)
         self.ws_thread.start()
 
     def create_room(self):
